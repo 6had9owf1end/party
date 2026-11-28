@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Знак ✦ Музыкальное сообщение</title>
+  <meta name="description" content="Интерактивное музыкальное сообщение — Перемотка «Знак»" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=Cormorant+Garamond:ital,wght@0,500;0,600;1,400&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <!-- Фоновое звёздное небо и мягкое ночное свечение -->
+  <div class="sky-backdrop" aria-hidden="true">
+    <div class="ambient-aurora" id="ambientAurora"></div>
+    <canvas id="starfieldCanvas" class="starfield-canvas"></canvas>
+    <div class="sky-vignette"></div>
+  </div>
+
+  <!-- Основной контейнер ночного мессенджера -->
+  <main class="messenger-shell" id="messengerShell" data-section-mode="intro">
+    
+    <!-- Верхняя панель чата -->
+    <header class="chat-header">
+      <div class="header-identity">
+        <div class="chat-avatar" aria-hidden="true">
+          <span class="avatar-star">✦</span>
+          <span class="avatar-ring"></span>
+        </div>
+        <div class="header-titles">
+          <div class="chat-title-row">
+            <h1 class="chat-title">Знак</h1>
+            <span class="title-star" title="Путеводная звезда" aria-label="звезда">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true">
+                <path d="M12 1.75L14.65 9.35L22.25 12L14.65 14.65L12 22.25L9.35 14.65L1.75 12L9.35 9.35L12 1.75Z" />
+              </svg>
+            </span>
+          </div>
+          <div class="chat-subtitle-row">
+            <span class="chat-subtitle" id="chatSubtitle">музыкальное сообщение</span>
+            <!-- Ненавязчивый музыкальный индикатор -->
+            <span class="music-indicator" id="musicIndicator" aria-hidden="true" title="Воспроизведение">
+              <span class="bar bar-1"></span>
+              <span class="bar bar-2"></span>
+              <span class="bar bar-3"></span>
+              <span class="bar bar-4"></span>
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <!-- Быстрый индикатор текущей части песни -->
+        <span class="section-pill" id="headerSectionPill">Ожидание</span>
+
+        <!-- Кнопка настроек звука и атмосферы -->
+        <div class="settings-wrapper">
+          <button
+            type="button"
+            class="icon-btn settings-btn"
+            id="soundSettingsBtn"
+            aria-label="Настройки звука и атмосферы"
+            aria-expanded="false"
+            aria-controls="settingsPopover"
+            title="Настройки звука и анимации"
+          >
+            <svg class="icon-svg" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+              <path class="wave-path wave-1" d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+              <path class="wave-path wave-2" d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+            </svg>
+          </button>
+
+          <!-- Выпадающее меню настроек звука и атмосферы -->
+          <div class="settings-popover" id="settingsPopover" role="dialog" aria-label="Настройки звука и интерфейса" hidden>
+            <div class="popover-header">
+              <span class="popover-title">Звук и атмосфера</span>
+              <button type="button" class="popover-close" id="closeSettingsBtn" aria-label="Закрыть настройки">✕</button>
+            </div>
+
+            <div class="popover-section">
+              <div class="popover-label-row">
+                <label for="popoverVolumeSlider">Громкость</label>
+                <span class="popover-value" id="popoverVolumeValue">85%</span>
+              </div>
+              <div class="popover-volume-controls">
+                <button type="button" class="mini-btn" id="popoverMuteBtn" aria-label="Приглушить звук">
+                  Звук вкл.
+                </button>
+                <input
+                  type="range"
+                  id="popoverVolumeSlider"
+                  class="styled-range"
+                  min="0"
+                  max="1"
+                  step="0.01"
+                  value="0.85"
+                />
+              </div>
+            </div>
+
+            <div class="popover-section">
+              <div class="toggle-row">
+                <div class="toggle-info">
+                  <span class="toggle-title">Отключить анимации</span>
+                  <span class="toggle-desc">Скрыть движение частиц и плавные переходы</span>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="disableAnimationsToggle" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="toggle-row">
+                <div class="toggle-info">
+                  <span class="toggle-title">Повтор песни</span>
+                  <span class="toggle-desc">Начинать сначала после завершения</span>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="repeatTrackToggle" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+            </div>
+
+            <div class="popover-section">
+              <div class="popover-label-row">
+                <span>Источник аудио</span>
+                <span class="audio-status-badge" id="audioStatusBadge">Проверка...</span>
+              </div>
+              <p class="popover-hint" id="audioSourceHint">
+                Файл по умолчанию: <code>audio/znak.mp3</code>
+              </p>
+              <label class="file-upload-btn" for="localAudioInput">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                  <polyline points="17 8 12 3 7 8"></polyline>
+                  <line x1="12" y1="3" x2="12" y2="15"></line>
+                </svg>
+                <span>Выбрать аудиофайл (.mp3)</span>
+              </label>
+              <input type="file" id="localAudioInput" accept="audio/*" hidden />
+            </div>
+
+            <div class="popover-footer-note">
+              <span>✦ Аудиофайл <code>audio/znak.mp3</code> подключён, таймкоды синхронизированы с вокалом.</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Область сообщений чата -->
+    <section class="chat-viewport" id="chatViewport" aria-live="polite" aria-label="Сообщения песни">
+      <div class="chat-scroll-inner" id="chatScrollInner">
+        
+        <!-- Верхняя плашка-посвящение -->
+        <div class="chat-date-chip">
+          <span class="chip-star">✦</span>
+          <span>Личное сообщение • Ночной эфир</span>
+          <span class="chip-star">✦</span>
+        </div>
+
+        <!-- Уведомление, если файл audio/znak.mp3 ещё не добавлен в папку -->
+        <div class="audio-missing-banner" id="audioMissingBanner" hidden>
+          <div class="banner-icon">♪</div>
+          <div class="banner-body">
+            <div class="banner-title">Аудиофайл <code>audio/znak.mp3</code> ожидает добавления</div>
+            <p class="banner-text">
+              Положите файл песни «Перемотка — Знак» в папку <code>audio/znak.mp3</code> или выберите его кнопкой ниже.
+              Вы также можете нажать <strong>Play</strong> прямо сейчас — включится ночной демо-таймер для проверки синхронизации строк.
+            </p>
+            <div class="banner-actions">
+              <label class="banner-action-btn primary" for="localAudioInput">Выбрать MP3-файл</label>
+              <button type="button" class="banner-action-btn secondary" id="dismissBannerBtn">Понятно</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Приветственная карточка до старта или в начале -->
+        <div class="intro-card" id="introCard">
+          <div class="intro-constellation" aria-hidden="true">
+            <span>✧</span>
+            <span class="center-star">✦</span>
+            <span>✧</span>
+          </div>
+          <p class="intro-quote">
+            Нажми <strong>Play</strong>, чтобы услышать то, что важно сказать...
+          </p>
+          <p class="intro-subnote">
+            Строки будут появляться синхронно с голосом
+          </p>
+        </div>
+
+        <!-- Контейнер для синхронизированных сообщений и переходов куплет/припев -->
+        <div class="messages-list" id="messagesList" role="log"></div>
+
+        <!-- Индикатор ожидания следующей строки во время музыкального проигрыша -->
+        <div class="typing-indicator" id="typingIndicator" hidden aria-hidden="true">
+          <span class="typing-dot"></span>
+          <span class="typing-dot"></span>
+          <span class="typing-dot"></span>
+          <span class="typing-label" id="typingLabel">мелодия...</span>
+        </div>
+
+        <!-- Финальная открытка после окончания песни -->
+        <div class="outro-card" id="outroCard" hidden>
+          <div class="outro-star">✦</div>
+          <p class="outro-title">Просто поверь ты в нас</p>
+          <p class="outro-subtitle">Перемотка — «Знак»</p>
+          <button type="button" class="replay-pill-btn" id="outroReplayBtn">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="1 4 1 10 7 10"></polyline>
+              <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
+            </svg>
+            <span>Послушать ещё раз</span>
+          </button>
+        </div>
+
+      </div>
+
+      <!-- Кнопка возврата к текущей строке, если пользователь прокрутил чат вверх -->
+      <button type="button" class="scroll-bottom-btn" id="scrollBottomBtn" hidden aria-label="К текущей строке">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="6 9 12 15 18 9"></polyline>
+        </svg>
+        <span>К текущей строке</span>
+      </button>
+    </section>
+
+    <!-- Нижний компактный музыкальный плеер -->
+    <footer class="player-dock" aria-label="Музыкальный плеер">
+      <!-- Полоса прогресса и время -->
+      <div class="player-progress-row">
+        <span class="time-label" id="currentTimeLabel">0:00</span>
+        
+        <div class="progress-bar-container" id="progressBarContainer" role="slider" aria-label="Позиция воспроизведения" aria-valuemin="0" aria-valuemax="194" aria-valuenow="0" tabindex="0">
+          <div class="progress-track">
+            <div class="progress-chorus-markers" id="progressChorusMarkers" aria-hidden="true"></div>
+            <div class="progress-fill" id="progressFill"></div>
+            <div class="progress-thumb" id="progressThumb"></div>
+          </div>
+          <input
+            type="range"
+            id="progressRangeInput"
+            class="progress-native-input"
+            min="0"
+            max="194"
+            step="0.1"
+            value="0"
+            aria-label="Перемотка композиции"
+          />
+        </div>
+
+        <span class="time-label" id="durationTimeLabel">3:14</span>
+      </div>
+
+      <!-- Основной ряд управления плеером -->
+      <div class="player-controls-row">
+        <!-- Левая группа: Play/Pause и Сброс в начало -->
+        <div class="player-transport">
+          <button
+            type="button"
+            class="play-pause-btn"
+            id="playPauseBtn"
+            aria-label="Воспроизвести"
+            title="Воспроизвести / Пауза (Пробел)"
+          >
+            <!-- Иконка Play -->
+            <svg class="icon-play" id="iconPlay" viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
+              <path d="M8 5.14v13.72a1 1 0 0 0 1.55.83l10.5-6.86a1 1 0 0 0 0-1.66L9.55 4.31A1 1 0 0 0 8 5.14z" />
+            </svg>
+            <!-- Иконка Pause -->
+            <svg class="icon-pause" id="iconPause" viewBox="0 0 24 24" width="22" height="22" fill="currentColor" hidden>
+              <rect x="6" y="4" width="4" height="16" rx="1.2" />
+              <rect x="14" y="4" width="4" height="16" rx="1.2" />
+            </svg>
+          </button>
+
+          <button
+            type="button"
+            class="icon-btn secondary-transport-btn"
+            id="restartTrackBtn"
+            aria-label="Сначала"
+            title="В начало песни"
+          >
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="1 4 1 10 7 10"></polyline>
+              <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
+            </svg>
+          </button>
+        </div>
+
+        <!-- Центральная информация о треке -->
+        <div class="player-track-meta">
+          <div class="track-title-wrap">
+            <span class="track-name">Знак</span>
+            <span class="track-dot">•</span>
+            <span class="track-artist">Перемотка</span>
+          </div>
+          <div class="track-status-line" id="trackStatusLine">
+            Нажмите Play для начала
+          </div>
+        </div>
+
+        <!-- Правая группа: Повтор и Регулировка громкости -->
+        <div class="player-utilities">
+          <button
+            type="button"
+            class="icon-btn repeat-btn"
+            id="repeatBtn"
+            aria-label="Повторное воспроизведение"
+            aria-pressed="false"
+            title="Повторное воспроизведение"
+          >
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="17 1 21 5 17 9"></polyline>
+              <path d="M3 11V9a4 4 0 0 1 4-4h14"></path>
+              <polyline points="7 23 3 19 7 15"></polyline>
+              <path d="M21 13v2a4 4 0 0 1-4 4H3"></path>
+            </svg>
+          </button>
+
+          <div class="volume-control-group">
+            <button
+              type="button"
+              class="icon-btn mute-btn"
+              id="muteBtn"
+              aria-label="Выключить или включить звук"
+              title="Звук"
+            >
+              <svg class="icon-vol-on" id="iconVolOn" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+              </svg>
+              <svg class="icon-vol-off" id="iconVolOff" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" hidden>
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                <line x1="23" y1="9" x2="17" y2="15"></line>
+                <line x1="17" y1="9" x2="23" y2="15"></line>
+              </svg>
+            </button>
+
+            <input
+              type="range"
+              id="volumeSlider"
+              class="volume-slider styled-range"
+              min="0"
+              max="1"
+              step="0.01"
+              value="0.85"
+              aria-label="Регулировка громкости"
+            />
+          </div>
+        </div>
+      </div>
+    </footer>
+
+    <!-- Скрытый HTML5 Audio элемент -->
+    <audio id="audioElement" preload="none"></audio>
+  </main>
+
+  <!-- Модули приложения (разделены по логическим слоям) -->
+  <script src="js/lyrics.js"></script>
+  <script src="js/audioManager.js"></script>
+  <script src="js/chatRenderer.js"></script>
+  <script src="js/syncEngine.js"></script>
+  <script src="js/uiController.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
