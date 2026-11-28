@@ -143,8 +143,21 @@
               <input type="file" id="localAudioInput" accept="audio/*" hidden />
             </div>
 
+            <div class="popover-section">
+              <div class="popover-label-row">
+                <span>Пословная синхронизация</span>
+              </div>
+              <button type="button" class="file-upload-btn" id="openWordTimingsBtn">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="12" r="10"></circle>
+                  <polyline points="12 6 12 12 16 14"></polyline>
+                </svg>
+                <span>Редактор таймингов слов</span>
+              </button>
+            </div>
+
             <div class="popover-footer-note">
-              <span>✦ Аудиофайл <code>audio/znak.mp3</code> подключён, таймкоды синхронизированы с вокалом.</span>
+              <span>✦ Аудиофайл <code>audio/znak.mp3</code> подключён, пословные таймкоды синхронизированы с вокалом.</span>
             </div>
           </div>
         </div>
@@ -355,6 +368,29 @@
         </div>
       </div>
     </footer>
+
+    <!-- Модальное окно ручного редактирования таймингов каждого слова -->
+    <div class="word-timings-modal" id="wordTimingsModal" role="dialog" aria-label="Редактор таймингов слов" hidden>
+      <div class="word-timings-dialog">
+        <div class="wt-header">
+          <div class="wt-header-titles">
+            <h2 class="wt-title">Редактор таймингов слов</h2>
+            <span class="wt-subtitle">Каждое слово имеет точный таймкод начала (в секундах). Изменения применяются сразу.</span>
+          </div>
+          <button type="button" class="popover-close" id="closeWordTimingsBtn" aria-label="Закрыть редактор">✕</button>
+        </div>
+
+        <div class="wt-toolbar">
+          <span class="wt-current-time" id="wtCurrentTimeBadge">Текущее время: 0:00 (0.00 с)</span>
+          <div class="wt-toolbar-actions">
+            <button type="button" class="mini-btn" id="wtCopyCodeBtn" title="Скопировать массив для js/lyrics.js">Скопировать код</button>
+            <button type="button" class="mini-btn" id="wtResetDefaultBtn" title="Вернуть исходные таймкоды">Сбросить</button>
+          </div>
+        </div>
+
+        <div class="wt-body" id="wordTimingsList"></div>
+      </div>
+    </div>
 
     <!-- Скрытый HTML5 Audio элемент -->
     <audio id="audioElement" preload="none"></audio>

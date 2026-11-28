@@ -1,12 +1,12 @@
 /**
  * ============================================================================
- * МОДУЛЬ 4: УПРАВЛЕНИЕ ИНТЕРФЕЙСОМ И АТМОСФЕРОЙ (UIController & Starfield)
+ * МОДУЛЬ 4: УПРАВЛЕНИЕ ИНТЕРФЕЙСОМ, АТМОСФЕРОЙ И РЕДАКТОРОМ СЛОВ (UIController)
  * ============================================================================
  * Отвечает за:
  * - связывание кнопок плеера, полосы прогресса, регуляторов громкости и меню настроек;
  * - фоновое звёздное небо и едва заметное движение частиц на Canvas;
  * - переключатель отключения анимаций;
- * - отображение маркеров припева на полосе прогресса;
+ * - интерактивный редактор таймингов каждого отдельного слова (с сохранением и экспортом кода);
  * - адаптивное управление с клавиатуры и сенсорных экранов.
  */
 
@@ -71,7 +71,6 @@
         });
       }
 
-      // Едва заметные медленно плывущие световые частицы
       this.particles = [];
       for (let j = 0; j < particleCount; j++) {
         this.particles.push({
@@ -138,7 +137,6 @@
       const isChorus = document.body.classList.contains('is-chorus-active');
       const chorusBoost = isChorus ? 1.25 : 1.0;
 
-      // Отрисовка мерцающих звёзд
       for (let i = 0; i < this.stars.length; i++) {
         const s = this.stars[i];
         const twinkle = this.isDisabled
@@ -152,7 +150,6 @@
         this.ctx.fill();
       }
 
-      // Отрисовка дрейфующих частиц
       for (let j = 0; j < this.particles.length; j++) {
         const p = this.particles[j];
         const pAlpha = Math.min(0.45, p.alpha * chorusBoost);
@@ -175,7 +172,6 @@
       this.chatRenderer = options.chatRenderer;
       this.lyricsData = options.lyricsData || [];
 
-      // DOM-узлы
       this.els = {
         playPauseBtn: document.getElementById('playPauseBtn'),
         iconPlay: document.getElementById('iconPlay'),
@@ -208,7 +204,14 @@
         audioSourceHint: document.getElementById('audioSourceHint'),
         audioMissingBanner: document.getElementById('audioMissingBanner'),
         dismissBannerBtn: document.getElementById('dismissBannerBtn'),
-        starfieldCanvas: document.getElementById('starfieldCanvas')
+        starfieldCanvas: document.getElementById('starfieldCanvas'),
+        openWordTimingsBtn: document.getElementById('openWordTimingsBtn'),
+        wordTimingsModal: document.getElementById('wordTimingsModal'),
+        closeWordTimingsBtn: document.getElementById('closeWordTimingsBtn'),
+        wordTimingsList: document.getElementById('wordTimingsList'),
+        wtCurrentTimeBadge: document.getElementById('wtCurrentTimeBadge'),
+        wtCopyCodeBtn: document.getElementById('wtCopyCodeBtn'),
+        wtResetDefaultBtn: document.getElementById('wtResetDefaultBtn')
       };
 
       this.isScrubbing = false;
@@ -221,14 +224,12 @@
     _bindEvents() {
       const { els, audioManager } = this;
 
-      // Кнопка Play / Pause
       if (els.playPauseBtn) {
         els.playPauseBtn.addEventListener('click', () => {
           audioManager.togglePlay();
         });
       }
 
-      // Кнопки перезапуска сначала
       if (els.restartTrackBtn) {
         els.restartTrackBtn.addEventListener('click', () => {
           this.chatRenderer.resetChat();
@@ -243,7 +244,6 @@
         });
       }
 
-      // Перемотка полосой прогресса
       if (els.progressRangeInput) {
         els.progressRangeInput.addEventListener('input', (e) => {
           this.isScrubbing = true;
@@ -259,7 +259,6 @@
         });
       }
 
-      // Громкость и Mute в плеере и в меню настроек
       if (els.volumeSlider) {
         els.volumeSlider.addEventListener('input', (e) => {
           audioManager.setVolume(parseFloat(e.target.value));
@@ -284,7 +283,6 @@
         });
       }
 
-      // Повторное воспроизведение
       if (els.repeatBtn) {
         els.repeatBtn.addEventListener('click', () => {
           const isRepeat = audioManager.toggleRepeat();
@@ -300,7 +298,6 @@
         });
       }
 
-      // Меню настроек звука и атмосферы
       if (els.soundSettingsBtn && els.settingsPopover) {
         els.soundSettingsBtn.addEventListener('click', (e) => {
           e.stopPropagation();
@@ -326,7 +323,6 @@
         }
       });
 
-      // Отключение анимаций
       if (els.disableAnimationsToggle) {
         els.disableAnimationsToggle.addEventListener('change', (e) => {
           const disabled = Boolean(e.target.checked);
@@ -335,7 +331,6 @@
         });
       }
 
-      // Выбор локального аудиофайла
       if (els.localAudioInput) {
         els.localAudioInput.addEventListener('change', (e) => {
           const file = e.target.files && e.target.files[0];
@@ -355,12 +350,59 @@
         });
       }
 
-      // Горячие клавиши (Пробел — Play/Pause, Стрелки — перемотка +/- 5 сек)
+      // Открытие и закрытие редактора таймингов каждого слова
+      if (els.openWordTimingsBtn) {
+        els.openWordTimingsBtn.addEventListener('click', () => {
+          this._setSettingsOpen(false);
+          this._openWordTimingsEditor();
+        });
+      }
+
+      if (els.closeWordTimingsBtn) {
+        els.closeWordTimingsBtn.addEventListener('click', () => {
+          if (els.wordTimingsModal) els.wordTimingsModal.hidden = true;
+        });
+      }
+
+      if (els.wtResetDefaultBtn) {
+        els.wtResetDefaultBtn.addEventListener('click', () => {
+          if (typeof global.ZnakApp.resetCustomWordTimings === 'function') {
+            this.lyricsData = global.ZnakApp.resetCustomWordTimings();
+            global.ZnakApp.LYRICS_DATA = this.lyricsData;
+            this.chatRenderer.resetChat();
+            this.syncEngine.setLyricsData(
+              this.lyricsData,
+              audioManager.getCurrentTime(),
+              audioManager.isPlaying,
+              audioManager.getDuration()
+            );
+            this._renderWordTimingsEditorList();
+            this._renderChorusMarkers();
+          }
+        });
+      }
+
+      if (els.wtCopyCodeBtn) {
+        els.wtCopyCodeBtn.addEventListener('click', () => {
+          const jsonStr = JSON.stringify(this.lyricsData, null, 2);
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(jsonStr).then(() => {
+              const orig = els.wtCopyCodeBtn.textContent;
+              els.wtCopyCodeBtn.textContent = 'Скопировано!';
+              setTimeout(() => {
+                els.wtCopyCodeBtn.textContent = orig;
+              }, 1600);
+            });
+          }
+        });
+      }
+
       document.addEventListener('keydown', (e) => {
         const tag = (e.target && e.target.tagName) || '';
         if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'BUTTON') {
           if (e.key === 'Escape') {
             this._setSettingsOpen(false);
+            if (els.wordTimingsModal) els.wordTimingsModal.hidden = true;
           }
           return;
         }
@@ -379,6 +421,7 @@
           audioManager.toggleMute();
         } else if (e.key === 'Escape') {
           this._setSettingsOpen(false);
+          if (els.wordTimingsModal) els.wordTimingsModal.hidden = true;
         }
       });
 
@@ -390,6 +433,15 @@
         }
         this.syncEngine.syncWithTime(currentTime, audioManager.isPlaying, duration);
         this._updateTrackStatusLine(currentTime);
+
+        if (els.wtCurrentTimeBadge && els.wordTimingsModal && !els.wordTimingsModal.hidden) {
+          els.wtCurrentTimeBadge.textContent =
+            'Текущее время: ' +
+            global.ZnakApp.ChatRenderer.formatTime(currentTime) +
+            ' (' +
+            currentTime.toFixed(2) +
+            ' с)';
+        }
       });
 
       audioManager.on('durationchange', (duration) => {
@@ -459,6 +511,120 @@
       });
     }
 
+    _openWordTimingsEditor() {
+      const { els } = this;
+      if (!els.wordTimingsModal) return;
+      this._renderWordTimingsEditorList();
+      els.wordTimingsModal.hidden = false;
+    }
+
+    /**
+     * Отрисовывает список всех реплик и каждого отдельного слова для ручного редактирования таймингов
+     */
+    _renderWordTimingsEditorList() {
+      const container = this.els.wordTimingsList;
+      if (!container) return;
+      container.innerHTML = '';
+
+      this.lyricsData.forEach((line, lineIdx) => {
+        const card = document.createElement('div');
+        card.className = 'wt-line-card';
+
+        const header = document.createElement('div');
+        header.className = 'wt-line-header';
+
+        const secSpan = document.createElement('span');
+        secSpan.className = 'wt-line-section';
+        secSpan.textContent = '#' + (lineIdx + 1) + ' • ' + line.section;
+
+        const playLineBtn = document.createElement('button');
+        playLineBtn.type = 'button';
+        playLineBtn.className = 'wt-tap-btn';
+        playLineBtn.textContent = '▶ Прослушать строку';
+        playLineBtn.addEventListener('click', () => {
+          const startTime =
+            line.words && line.words.length ? line.words[0].time : line.time;
+          this.audioManager.seek(Math.max(0, startTime - 0.3));
+          this.audioManager.play();
+        });
+
+        header.appendChild(secSpan);
+        header.appendChild(playLineBtn);
+        card.appendChild(header);
+
+        const wordsGrid = document.createElement('div');
+        wordsGrid.className = 'wt-words-grid';
+
+        (line.words || []).forEach((wordObj, wordIdx) => {
+          const chip = document.createElement('div');
+          chip.className = 'wt-word-chip';
+
+          const wordLabel = document.createElement('span');
+          wordLabel.className = 'wt-word-label';
+          wordLabel.textContent = wordObj.word;
+          wordLabel.title = 'Нажмите, чтобы перемотать к этому слову';
+          wordLabel.addEventListener('click', () => {
+            this.audioManager.seek(wordObj.time);
+          });
+
+          const input = document.createElement('input');
+          input.type = 'number';
+          input.className = 'wt-time-input';
+          input.step = '0.05';
+          input.min = '0';
+          input.max = '300';
+          input.value = Number(wordObj.time).toFixed(2);
+          input.title = 'Время начала слова в секундах';
+
+          const applyWordTime = (newVal) => {
+            if (!Number.isFinite(newVal) || newVal < 0) return;
+            const rounded = Number(newVal.toFixed(2));
+            wordObj.time = rounded;
+            input.value = rounded.toFixed(2);
+
+            if (wordIdx === 0) {
+              line.time = rounded;
+            }
+            if (wordIdx === line.words.length - 1) {
+              line.endTime = Math.max(line.endTime || 0, rounded + 1.15);
+            }
+
+            if (typeof global.ZnakApp.saveCustomWordTimings === 'function') {
+              global.ZnakApp.saveCustomWordTimings(this.lyricsData);
+            }
+
+            this.syncEngine.setLyricsData(
+              this.lyricsData,
+              this.audioManager.getCurrentTime(),
+              this.audioManager.isPlaying,
+              this.audioManager.getDuration()
+            );
+          };
+
+          input.addEventListener('change', (e) => {
+            applyWordTime(parseFloat(e.target.value));
+          });
+
+          const tapBtn = document.createElement('button');
+          tapBtn.type = 'button';
+          tapBtn.className = 'wt-tap-btn';
+          tapBtn.textContent = '⏱';
+          tapBtn.title = 'Установить текущее время плеера для этого слова';
+          tapBtn.addEventListener('click', () => {
+            applyWordTime(this.audioManager.getCurrentTime());
+          });
+
+          chip.appendChild(wordLabel);
+          chip.appendChild(input);
+          chip.appendChild(tapBtn);
+          wordsGrid.appendChild(chip);
+        });
+
+        card.appendChild(wordsGrid);
+        container.appendChild(card);
+      });
+    }
+
     _setSettingsOpen(open) {
       const { els } = this;
       if (!els.settingsPopover || !els.soundSettingsBtn) return;
@@ -501,7 +667,10 @@
       const { els, audioManager, syncEngine } = this;
       if (!els.trackStatusLine) return;
 
-      const currentLine = syncEngine.getCurrentLine();
+      const progress =
+        typeof syncEngine.getCurrentLineProgress === 'function'
+          ? syncEngine.getCurrentLineProgress()
+          : null;
       const modeSuffix =
         audioManager.sourceMode === 'demo' ? ' • демо-синхронизация' : '';
 
@@ -518,9 +687,9 @@
         return;
       }
 
-      if (currentLine) {
+      if (progress) {
         els.trackStatusLine.textContent =
-          currentLine.section + ' • «' + currentLine.text + '»';
+          progress.section + ' • «' + progress.spokenText + '»';
       } else {
         els.trackStatusLine.textContent = 'Инструментальное вступление' + modeSuffix;
       }
@@ -536,7 +705,6 @@
       container.innerHTML = '';
       const duration = this.audioManager.getDuration() || 194;
 
-      // Группируем непрерывные блоки припева
       let blockStart = null;
       for (let i = 0; i < this.lyricsData.length; i++) {
         const line = this.lyricsData[i];
@@ -552,7 +720,7 @@
 
       if (blockStart !== null) {
         const lastLine = this.lyricsData[this.lyricsData.length - 1];
-        this._appendMarkerSegment(container, blockStart, lastLine.time + 5, duration);
+        this._appendMarkerSegment(container, blockStart, (lastLine.endTime || lastLine.time + 3), duration);
       }
     }
 

@@ -1,13 +1,13 @@
 /**
  * ============================================================================
- * МОДУЛЬ 3: СИНХРОНИЗАЦИЯ СООБЩЕНИЙ (SyncEngine)
+ * МОДУЛЬ 3: ПОСЛОВНАЯ СИНХРОНИЗАЦИЯ СООБЩЕНИЙ (SyncEngine)
  * ============================================================================
  * Отвечает за:
- * - строгую привязку появления строк песни к текущему времени аудио (`currentTime`),
- *   без использования ненадёжных цепочек setTimeout;
- * - мгновенную остановку появления строк на паузе;
- * - корректный сброс и повторное появление сообщений при перемотке назад или вперёд;
- * - определение музыкальных проигрышей между куплетами и припевами.
+ * - строгую привязку появления каждого отдельного слова к текущему времени аудио (`currentTime`);
+ * - определение текущей реплики (`activeLineIndex`) и текущего произносимого слова (`activeWordIndex`);
+ * - блокировку появления текста во время инструментальных вступлений и проигрышей;
+ * - мгновенную остановку появления слов на паузе;
+ * - полный пересчёт видимых реплик и слов при перемотке вперёд и назад.
  */
 
 (function (global) {
@@ -15,45 +15,87 @@
 
   class SyncEngine {
     constructor(lyricsData, chatRenderer) {
-      // Копируем и гарантируем сортировку по времени появления
-      this.lyrics = Array.isArray(lyricsData)
-        ? lyricsData.slice().sort((a, b) => a.time - b.time)
-        : [];
+      this.lyrics = Array.isArray(lyricsData) ? lyricsData : [];
       this.renderer = chatRenderer;
-      this.lastActiveIndex = -1;
+      this.lastStateSignature = '';
+      this.lastActiveLineIndex = -1;
+      this.lastActiveWordIndex = -1;
       this.isTrackCompleted = false;
     }
 
     /**
-     * Вычисляет индекс текущей активной строки для заданного времени `currentTime`
+     * Обновляет ссылку на массив текста (например, после сброса или правки таймкодов)
      */
-    findActiveIndexAtTime(currentTime) {
-      const epsilon = 0.04; // Допуск 40 мс для точного попадания кадра
-      let activeIdx = -1;
+    setLyricsData(lyricsData, currentTime, isPlaying, duration) {
+      this.lyrics = Array.isArray(lyricsData) ? lyricsData : [];
+      this.lastStateSignature = '';
+      this.renderer.refreshTimingsInDOM(this.lyrics);
+      this.syncWithTime(currentTime, isPlaying, duration, true);
+    }
+
+    /**
+     * Вычисляет текущую активную реплику, текущее активное слово и флаг инструментальной паузы
+     */
+    computeWordStateAtTime(currentTime) {
+      const epsilon = 0.025; // Допуск 25 мс для кадра requestAnimationFrame
+      let activeLineIndex = -1;
+      let activeWordIndex = -1;
 
       for (let i = 0; i < this.lyrics.length; i++) {
-        if (this.lyrics[i].time <= currentTime + epsilon) {
-          activeIdx = i;
+        const line = this.lyrics[i];
+        const firstWordTime =
+          line.words && line.words.length > 0 ? line.words[0].time : line.time;
+
+        if (firstWordTime <= currentTime + epsilon) {
+          activeLineIndex = i;
         } else {
           break;
         }
       }
 
-      return activeIdx;
+      if (activeLineIndex === -1) {
+        return {
+          activeLineIndex: -1,
+          activeWordIndex: -1,
+          isInstrumentalPause: true
+        };
+      }
+
+      const activeLine = this.lyrics[activeLineIndex];
+      const words = activeLine.words || [];
+
+      for (let w = 0; w < words.length; w++) {
+        if (words[w].time <= currentTime + epsilon) {
+          activeWordIndex = w;
+        } else {
+          break;
+        }
+      }
+
+      // Проверяем, не закончилась ли уже текущая вокальная фраза (инструментальная пауза)
+      const lastWordTime = words.length > 0 ? words[words.length - 1].time : activeLine.time;
+      const lineEndTime = activeLine.endTime || lastWordTime + 1.25;
+      const isInstrumentalPause = currentTime > lineEndTime;
+
+      return {
+        activeLineIndex,
+        activeWordIndex,
+        isInstrumentalPause
+      };
     }
 
     /**
      * Главный метод синхронизации, вызываемый при каждом изменении `currentTime`
      */
-    syncWithTime(currentTime, isPlaying, duration) {
+    syncWithTime(currentTime, isPlaying, duration, forceReconcile = false) {
       // Если пользователь перемотал в самое начало (0:00)
-      if (currentTime <= 0.05 && this.lastActiveIndex !== -1) {
-        this.lastActiveIndex = -1;
+      if (currentTime <= 0.05 && this.lastActiveLineIndex !== -1) {
+        this.lastActiveLineIndex = -1;
+        this.lastActiveWordIndex = -1;
+        this.lastStateSignature = '';
         this.isTrackCompleted = false;
         this.renderer.resetChat();
       }
-
-      const activeIndex = this.findActiveIndexAtTime(currentTime);
 
       // Если пользователь перемотал назад из конца трека, скрываем финальную открытку
       if (this.isTrackCompleted && currentTime < duration - 1.5) {
@@ -61,42 +103,69 @@
         this.renderer.setOutroVisible(false);
       }
 
-      // Обновляем список сообщений в DOM при изменении индекса активной строки
-      if (activeIndex !== this.lastActiveIndex) {
-        this.renderer.reconcileMessages(activeIndex, this.lyrics);
-        this.lastActiveIndex = activeIndex;
+      const {
+        activeLineIndex,
+        activeWordIndex,
+        isInstrumentalPause
+      } = this.computeWordStateAtTime(currentTime);
+
+      const stateSignature =
+        activeLineIndex + ':' + activeWordIndex + ':' + (isInstrumentalPause ? '1' : '0');
+
+      if (forceReconcile || stateSignature !== this.lastStateSignature) {
+        this.renderer.reconcileState(
+          activeLineIndex,
+          activeWordIndex,
+          currentTime,
+          isInstrumentalPause,
+          this.lyrics
+        );
+        this.lastStateSignature = stateSignature;
+        this.lastActiveLineIndex = activeLineIndex;
+        this.lastActiveWordIndex = activeWordIndex;
       }
 
-      // Управление индикатором вступления / проигрыша
-      this._updateInterludeState(currentTime, activeIndex, isPlaying);
+      // Управление индикатором инструментальных пауз (вступление / проигрыш)
+      this._updateInterludeState(currentTime, activeLineIndex, isInstrumentalPause, isPlaying);
     }
 
     /**
-     * Определяет, идёт ли сейчас инструментальное вступление или проигрыш между частями
+     * Определяет, идёт ли сейчас инструментальное вступление или проигрыш между частями,
+     * во время которых новый текст не появляется
      */
-    _updateInterludeState(currentTime, activeIndex, isPlaying) {
+    _updateInterludeState(currentTime, activeLineIndex, isInstrumentalPause, isPlaying) {
       if (!isPlaying || this.isTrackCompleted) {
         this.renderer.setInterludeIndicator(false, '');
         return;
       }
 
       const firstLine = this.lyrics[0];
-      if (activeIndex === -1 && firstLine && currentTime < firstLine.time) {
-        this.renderer.setInterludeIndicator(true, 'вступление...');
+      const firstTime =
+        firstLine && firstLine.words && firstLine.words.length
+          ? firstLine.words[0].time
+          : firstLine
+          ? firstLine.time
+          : 0;
+
+      if (activeLineIndex === -1 && currentTime < firstTime) {
+        this.renderer.setInterludeIndicator(true, 'инструментальное вступление...');
         return;
       }
 
-      const currentLine = this.lyrics[activeIndex];
-      const nextLine = this.lyrics[activeIndex + 1];
+      if (isInstrumentalPause && activeLineIndex >= 0) {
+        const currentLine = this.lyrics[activeLineIndex];
+        const nextLine = this.lyrics[activeLineIndex + 1];
 
-      if (currentLine && nextLine) {
-        const gap = nextLine.time - currentLine.time;
-        const elapsedSinceCurrent = currentTime - currentLine.time;
+        if (currentLine && nextLine) {
+          const nextStart =
+            nextLine.words && nextLine.words.length ? nextLine.words[0].time : nextLine.time;
+          const currentEnd = currentLine.endTime || currentLine.time + 3.5;
 
-        // Если между строками длинный музыкальный проигрыш (> 7.5 сек)
-        if (gap >= 7.5 && elapsedSinceCurrent >= 4.2 && currentTime < nextLine.time - 0.4) {
-          this.renderer.setInterludeIndicator(true, 'музыкальный проигрыш...');
-          return;
+          // Если инструментальная пауза длится более 4 секунд, показываем ненавязчивый индикатор
+          if (nextStart - currentEnd >= 4.0 && currentTime < nextStart - 0.3) {
+            this.renderer.setInterludeIndicator(true, 'инструментальный проигрыш...');
+            return;
+          }
         }
       }
 
@@ -113,11 +182,23 @@
     }
 
     /**
-     * Возвращает текущую активную строку или null
+     * Возвращает текущую активную строку и произнесённый к данному моменту фрагмент слов
      */
-    getCurrentLine() {
-      if (this.lastActiveIndex >= 0 && this.lastActiveIndex < this.lyrics.length) {
-        return this.lyrics[this.lastActiveIndex];
+    getCurrentLineProgress() {
+      if (this.lastActiveLineIndex >= 0 && this.lastActiveLineIndex < this.lyrics.length) {
+        const line = this.lyrics[this.lastActiveLineIndex];
+        const words = line.words || [];
+        const spokenWords =
+          this.lastActiveWordIndex >= 0
+            ? words
+                .slice(0, this.lastActiveWordIndex + 1)
+                .map((w) => w.word)
+                .join(' ')
+            : '';
+        return {
+          section: line.section,
+          spokenText: spokenWords || line.text
+        };
       }
       return null;
     }

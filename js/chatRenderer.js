@@ -1,12 +1,14 @@
 /**
  * ============================================================================
- * МОДУЛЬ 2: ОТРИСОВКА ЧАТА (ChatRenderer)
+ * МОДУЛЬ 2: ОТРИСОВКА ЧАТА С ПОСЛОВНЫМ ДОПОЛНЕНИЕМ РЕПЛИК (ChatRenderer)
  * ============================================================================
  * Отвечает за:
- * - создание и удаление пузырей сообщений и разделителей частей песни (Куплет / Припев);
- * - выделение текущей активной строки (.is-current) и особое оформление припева (.is-chorus);
- * - плавную автоматическую прокрутку чата вниз при появлении новых строк;
- * - визуальный переход атмосферы между куплетом и припевом.
+ * - создание и удаление пузырей реплик и разделителей частей песни (Куплет / Припев);
+ * - последовательное появление отдельных слов внутри реплики синхронно с вокалом
+ *   (слова, чей таймкод ещё не наступил, не отображаются; реплика постепенно
+ *   дополняется новыми словами по мере произнесения певцом);
+ * - мягкую подсветку текущего произносимого слова (.is-current-word) и текущей реплики (.is-current);
+ * - точный пересчёт состояния текста при паузе и перемотке вперёд/назад.
  */
 
 (function (global) {
@@ -25,7 +27,7 @@
       this.headerSectionPill = options.headerSectionPill;
       this.onMessageSeek = options.onMessageSeek || function () {};
 
-      // Карта отрисованных элементов по индексу строки
+      // Карта отрисованных реплик по индексу строки: { el, wordSpans, timeEl }
       this.renderedMessages = new Map();
       // Карта разделителей секций по индексу первой строки секции
       this.renderedDividers = new Map();
@@ -46,7 +48,6 @@
         const distanceFromBottom =
           this.viewport.scrollHeight - this.viewport.scrollTop - this.viewport.clientHeight;
 
-        // Если пользователь прокрутил чат вверх более чем на 110px
         this.userScrolledUp = distanceFromBottom > 110;
         if (this.scrollBottomBtn) {
           this.scrollBottomBtn.hidden = !this.userScrolledUp;
@@ -81,31 +82,35 @@
     }
 
     /**
-     * Приводит DOM чата в точное соответствие с индексом текущей строки `activeIndex`.
-     * Поддерживает последовательное появление, перемотку назад (сброс лишних сообщений)
-     * и перемотку вперёд.
+     * Приводит DOM чата и каждое слово внутри реплик в точное соответствие с currentTime.
+     * - activeLineIndex: индекс последней начавшейся реплики (первое слово <= currentTime)
+     * - activeWordIndex: индекс текущего произносимого слова в activeLineIndex
+     * - isInstrumentalPause: true, если сейчас инструментальная пауза (вокал не звучит)
      */
-    reconcileMessages(activeIndex, lyricsData) {
+    reconcileState(activeLineIndex, activeWordIndex, currentTime, isInstrumentalPause, lyricsData) {
       const previousActiveIndex = this.currentActiveIndex;
+      const epsilon = 0.025;
 
-      // 1. Удаляем сообщения и разделители, которые находятся после activeIndex (при перемотке назад)
-      for (const [idx, msgEl] of this.renderedMessages.entries()) {
-        if (idx > activeIndex) {
-          msgEl.remove();
+      // 1. Удаляем реплики и разделители, которые находятся после activeLineIndex (при перемотке назад)
+      for (const [idx, msgRecord] of this.renderedMessages.entries()) {
+        if (idx > activeLineIndex) {
+          msgRecord.el.remove();
           this.renderedMessages.delete(idx);
         }
       }
 
       for (const [startIdx, divEl] of this.renderedDividers.entries()) {
-        if (startIdx > activeIndex) {
+        if (startIdx > activeLineIndex) {
           divEl.remove();
           this.renderedDividers.delete(startIdx);
         }
       }
 
-      // 2. Добавляем недостающие сообщения от 0 до activeIndex
-      let newlyAddedCount = 0;
-      for (let i = 0; i <= activeIndex; i++) {
+      // 2. Добавляем недостающие реплики от 0 до activeLineIndex
+      let newlyAddedMessages = 0;
+      let newlyRevealedWords = 0;
+
+      for (let i = 0; i <= activeLineIndex; i++) {
         const line = lyricsData[i];
         if (!line) continue;
 
@@ -119,46 +124,94 @@
         }
 
         if (!this.renderedMessages.has(i)) {
-          const messageEl = this._createMessageElement(line, i);
-          this.messagesList.appendChild(messageEl);
-          this.renderedMessages.set(i, messageEl);
-          newlyAddedCount++;
+          const msgRecord = this._createMessageRecord(line, i);
+          this.messagesList.appendChild(msgRecord.el);
+          this.renderedMessages.set(i, msgRecord);
+          newlyAddedMessages++;
+        }
+
+        // 3. Обновляем пословное состояние внутри реплики i
+        const msgRecord = this.renderedMessages.get(i);
+        const words = line.words || [];
+
+        for (let wIdx = 0; wIdx < words.length; wIdx++) {
+          const wordObj = words[wIdx];
+          const span = msgRecord.wordSpans[wIdx];
+          if (!span) continue;
+
+          // Слово видимо только если текущее время аудио достигло таймкода этого слова
+          const shouldBeRevealed = i < activeLineIndex || wordObj.time <= currentTime + epsilon;
+          const wasRevealed = span.classList.contains('is-revealed');
+
+          if (shouldBeRevealed && !wasRevealed) {
+            span.classList.add('is-revealed');
+            span.hidden = false;
+            newlyRevealedWords++;
+          } else if (!shouldBeRevealed && wasRevealed) {
+            // При перемотке назад скрываем слова, которые ещё не были спеты
+            span.classList.remove('is-revealed', 'is-current-word');
+            span.hidden = true;
+          }
+
+          // Текущее произносимое вокалистом слово подсвечивается, если сейчас не инструментальная пауза
+          const isCurrentSungWord =
+            !isInstrumentalPause && i === activeLineIndex && wIdx === activeWordIndex;
+
+          span.classList.toggle('is-current-word', isCurrentSungWord);
         }
       }
 
-      // 3. Обновляем подсветку текущей строки (.is-current)
-      for (const [idx, msgEl] of this.renderedMessages.entries()) {
-        if (idx === activeIndex) {
-          msgEl.classList.add('is-current');
-        } else {
-          msgEl.classList.remove('is-current');
-        }
+      // 4. Обновляем подсветку текущей реплики (.is-current)
+      for (const [idx, msgRecord] of this.renderedMessages.entries()) {
+        const isCurrentLine = idx === activeLineIndex && !isInstrumentalPause;
+        msgRecord.el.classList.toggle('is-current', isCurrentLine);
       }
 
-      // 4. Обновляем компактность приветственной карточки
+      // 5. Обновляем компактность приветственной карточки
       if (this.introCard) {
-        this.introCard.classList.toggle('is-compact', activeIndex >= 0);
+        this.introCard.classList.toggle('is-compact', activeLineIndex >= 0);
       }
 
-      // 5. Обновляем атмосферу (переход между куплетом и припевом)
-      if (activeIndex >= 0 && lyricsData[activeIndex]) {
-        const currentSection = lyricsData[activeIndex].section;
+      // 6. Обновляем атмосферу (переход между куплетом и припевом)
+      if (activeLineIndex >= 0 && lyricsData[activeLineIndex]) {
+        const currentSection = lyricsData[activeLineIndex].section;
         const isChorus = ChatRenderer.isChorusSection(currentSection);
         this._setAtmosphereSection(isChorus ? 'chorus' : 'verse', currentSection);
       } else {
         this._setAtmosphereSection('intro', 'Ожидание');
       }
 
-      this.currentActiveIndex = activeIndex;
+      this.currentActiveIndex = activeLineIndex;
 
-      // 6. Если появились новые сообщения или произошла перемотка назад, прокручиваем чат
-      if (newlyAddedCount > 0 && !this.userScrolledUp) {
+      // 7. Автопрокрутка при появлении новой реплики или нового слова в текущей реплике
+      if ((newlyAddedMessages > 0 || newlyRevealedWords > 0) && !this.userScrolledUp) {
         this.scrollToBottom();
-      } else if (activeIndex < previousActiveIndex && activeIndex >= 0) {
-        // При перемотке назад прокручиваем к текущей активной строке
+      } else if (activeLineIndex < previousActiveIndex && activeLineIndex >= 0) {
         this.userScrolledUp = false;
         if (this.scrollBottomBtn) this.scrollBottomBtn.hidden = true;
         this.scrollToBottom();
+      }
+    }
+
+    /**
+     * Обновляет подписи времени в уже отрисованных репликах после ручного редактирования таймингов
+     */
+    refreshTimingsInDOM(lyricsData) {
+      for (const [idx, msgRecord] of this.renderedMessages.entries()) {
+        const line = lyricsData[idx];
+        if (!line) continue;
+        if (msgRecord.timeEl) {
+          msgRecord.timeEl.textContent = ChatRenderer.formatTime(line.time);
+        }
+        const words = line.words || [];
+        for (let wIdx = 0; wIdx < words.length; wIdx++) {
+          const span = msgRecord.wordSpans[wIdx];
+          if (span) {
+            span.dataset.time = String(words[wIdx].time);
+            span.title =
+              '«' + words[wIdx].word + '» — ' + Number(words[wIdx].time).toFixed(2) + ' сек';
+          }
+        }
       }
     }
 
@@ -179,22 +232,53 @@
     }
 
     /**
-     * Создаёт DOM-элемент сообщения со строкой песни
+     * Создаёт DOM-элемент реплики с отдельными span-узлами для каждого слова
      */
-    _createMessageElement(line, index) {
+    _createMessageRecord(line, index) {
       const isChorus = ChatRenderer.isChorusSection(line.section);
       const article = document.createElement('article');
       article.className = 'chat-message' + (isChorus ? ' is-chorus' : '');
       article.dataset.index = String(index);
       article.dataset.time = String(line.time);
-      article.title = 'Нажмите, чтобы перейти к этой строке (' + ChatRenderer.formatTime(line.time) + ')';
 
       const row = document.createElement('div');
       row.className = 'message-content-row';
 
-      const textSpan = document.createElement('p');
-      textSpan.className = 'message-text';
-      textSpan.textContent = line.text;
+      const textParagraph = document.createElement('p');
+      textParagraph.className = 'message-text';
+
+      const wordSpans = [];
+      const words =
+        Array.isArray(line.words) && line.words.length > 0
+          ? line.words
+          : [{ word: line.text, time: line.time }];
+
+      words.forEach((wordObj, wIdx) => {
+        const wordSpan = document.createElement('span');
+        wordSpan.className = 'lyric-word';
+        wordSpan.textContent = wordObj.word;
+        wordSpan.dataset.wordIndex = String(wIdx);
+        wordSpan.dataset.time = String(wordObj.time);
+        wordSpan.title =
+          '«' + wordObj.word + '» — ' + Number(wordObj.time).toFixed(2) + ' сек (нажмите для перехода)';
+        wordSpan.hidden = true; // Скрыто до наступления точного таймкода слова
+
+        wordSpan.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const targetTime = parseFloat(wordSpan.dataset.time);
+          if (Number.isFinite(targetTime)) {
+            this.onMessageSeek(targetTime);
+          }
+        });
+
+        textParagraph.appendChild(wordSpan);
+        // Добавляем пробел после слова (кроме последнего)
+        if (wIdx < words.length - 1) {
+          textParagraph.appendChild(document.createTextNode(' '));
+        }
+
+        wordSpans.push(wordSpan);
+      });
 
       const metaSpan = document.createElement('span');
       metaSpan.className = 'message-meta';
@@ -209,15 +293,21 @@
       metaSpan.appendChild(starDot);
       metaSpan.appendChild(timeSpan);
 
-      row.appendChild(textSpan);
+      row.appendChild(textParagraph);
       row.appendChild(metaSpan);
       article.appendChild(row);
 
       article.addEventListener('click', () => {
-        this.onMessageSeek(line.time);
+        const firstWordTime =
+          line.words && line.words.length ? line.words[0].time : line.time;
+        this.onMessageSeek(firstWordTime);
       });
 
-      return article;
+      return {
+        el: article,
+        wordSpans: wordSpans,
+        timeEl: timeSpan
+      };
     }
 
     /**
@@ -236,7 +326,7 @@
     }
 
     /**
-     * Управление индикатором музыкального проигрыша («вступление...» / «проигрыш...»)
+     * Управление индикатором инструментальной паузы / вступления
      */
     setInterludeIndicator(visible, label) {
       if (!this.typingIndicator) return;
